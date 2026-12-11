@@ -1,0 +1,35 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# next.js
+.next/
+out/
+next-env.d.ts
+
+# production
+build/
+dist/
+
+# env & secrets — 절대 커밋 금지
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# test / tooling output
+playwright-report/
+test-results/
+coverage/
+.vitest/
+
+# misc
+.DS_Store
+*.log
+npm-debug.log*
+.vscode/
+.idea/
+tsconfig.tsbuildinfo
+*.tsbuildinfo
