@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAllowedBaseUrl, resolveBaseUrl } from "@/lib/providers";
+import { resolveApiKey } from "@/lib/server-keys";
 import type { ProviderId } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -7,11 +8,12 @@ export const dynamic = "force-dynamic";
 
 /** 제공자에서 실제 모델 목록을 읽어온다(하드코딩된 프리셋이 낡지 않게). 실패하면 프리셋을 쓰라고 알려준다. */
 export async function POST(request: Request) {
-  const { provider, apiKey, baseUrl } = (await request.json()) as {
+  const { provider, apiKey: bodyKey, baseUrl } = (await request.json()) as {
     provider: ProviderId;
     apiKey?: string;
     baseUrl?: string;
   };
+  const apiKey = resolveApiKey(provider, bodyKey);
   if (!provider || provider === "demo" || provider === "manual_bridge") {
     return NextResponse.json({ models: [] });
   }

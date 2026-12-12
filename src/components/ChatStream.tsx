@@ -302,8 +302,9 @@ function Bubble({
     );
   }
 
-  const role = msg.role ? roleDef(msg.role) : null;
-  const botName = role?.defaultName ?? "봇";
+  const bot = engine.state.bots.find((b) => b.id === msg.botId) ?? engine.state.bots.find((b) => b.role === msg.role);
+  const role = bot ?? (msg.role ? roleDef(msg.role) : null);
+  const botName = bot?.name ?? role?.name ?? "봇";
   const streaming = msg.state === "streaming";
   const cancelled = msg.state === "cancelled";
 
@@ -397,6 +398,9 @@ export function ChatStream({
   }
 
   const firstUser = useMemo(() => room.messages.findIndex((m) => m.author === "user"), [room.messages]);
+  const reviewers = engine.state.bots.filter((b) => b.reviewer);
+  const reviewer = reviewers[0] ?? null;
+  const roleCount = engine.state.bots.length;
 
   return (
     <div
@@ -411,14 +415,14 @@ export function ChatStream({
             <div className="text-[11px] font-semibold text-ink-3">방 목표</div>
             <div className="text-[13.5px] font-semibold text-ink">{room.goal}</div>
             <div className="mt-0.5 text-[11.5px] text-ink-3">
-              최대 {room.rules.maxTurns}턴 · 1차 검수 운영담당 · 사람 승인 1회
+              최대 {room.rules.maxTurns}턴 · 1차 검수 {reviewer ? reviewer.label : "없음"} · 사람 승인 1회
             </div>
           </div>
         ) : null}
 
         {room.messages.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-line-strong bg-panel/60 px-4 py-6 text-center">
-            <div className="jua text-[16px] text-ink">한 줄 목표를 적으면 5역할이 움직입니다</div>
+            <div className="jua text-[16px] text-ink">한 줄 목표를 적으면 {roleCount}역할이 움직입니다</div>
             <p className="mx-auto mt-1 max-w-[420px] text-[12.5px] text-ink-3">
               지금은 <b>데모 시뮬레이션</b>이라 키 없이 바로 돌아갑니다. 봇 설정에서 Gemini·Groq·OpenRouter·Ollama 같은
               무료 모델을 붙이거나, 피클·뮤즈를 <b>수동 브릿지</b>로 앉힐 수 있습니다.

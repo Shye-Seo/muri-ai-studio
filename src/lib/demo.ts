@@ -3,6 +3,8 @@ import type { Artifact, ReviewResult, RoleId } from "./types";
 export interface DemoInput {
   role: RoleId;
   name: string;
+  /** 사용자가 지은 직책명 — 기본 5역할이 아닌 역할의 데모 답변에 쓴다 */
+  label?: string;
   goal: string;
   turn: number;
   phase: "first" | "revision" | "final";
@@ -298,7 +300,6 @@ ${QUOTE_MD(goal)}
 <muri>{"next":"ops","task":{"title":"견적·수익성 검토","status":"done"}}</muri>`;
 
     case "ops":
-    default:
       return `이번 라운드 정리입니다.
 
 - AC 6개 중 6개 충족 · 검수 2건 통과 · 남은 턴 ${Math.max(0, 12 - input.turn)}.
@@ -306,6 +307,16 @@ ${QUOTE_MD(goal)}
 - 다음: 사람 승인 1회면 1차 구현은 닫을 수 있습니다.${shortNote}
 
 <muri>{"next":null,"task":{"title":"1차 검수 통과","status":"done"}}</muri>`;
+
+    default: {
+      const who = input.label || input.name;
+      return `${directiveNote}${who} 자리에서 볼 것만 적었습니다.
+
+- 목표(${goal})에서 ${who}가 먼저 확인할 것: 범위 밖 요구가 섞였는지, 빠진 조건이 있는지.
+- 데모 모드라 기본 5역할 밖의 역할은 긴 대본이 없습니다. AI를 연결하면 이 역할의 프롬프트대로 답합니다.${shortNote}
+
+<muri>{"next":null,"task":{"title":"${who} 검토","status":"done"}}</muri>`;
+    }
   }
 }
 

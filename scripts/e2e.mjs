@@ -186,6 +186,70 @@ try {
   assert(!afterBridge.includes("수동 입력 대기"), "답을 전달하면 대기에서 풀리고 다음 봇으로 넘어간다");
   await page.screenshot({ path: `${SHOTS}/desk-09-after-bridge.png` });
 
+  /* ------------------------------ 역할 커스터마이징 ------------------------------ */
+  console.log("\n■ 역할 추가·수정·삭제·초기화");
+  await page.locator("[data-testid=open-role-manager-head]").click();
+  await page.waitForSelector("text=역할 관리", { timeout: 5000 });
+  const roleRows0 = await page.locator("[data-testid^=role-row-]").count();
+  assert(roleRows0 === 5, `기본 역할 5개가 역할 관리에 보인다 (${roleRows0})`);
+  await page.screenshot({ path: `${SHOTS}/desk-10-roles.png` });
+
+  await page.locator("[data-testid=role-add]").click();
+  await page.waitForTimeout(250);
+  const roleRows1 = await page.locator("[data-testid^=role-row-]").count();
+  assert(roleRows1 === 6, `[+ 역할 추가]로 6개가 된다 (${roleRows1})`);
+
+  const labelInput = page.locator("[data-testid^=role-label-]").first();
+  await labelInput.fill("데이터담당");
+  await page.locator("[data-testid^=role-short-]").first().fill("데이터");
+  await page.locator("[data-testid^=role-name-]").first().fill("다나");
+  await page.locator("[data-testid^=role-emoji-]").first().fill("다");
+  await page.locator("[data-testid^=role-summary-]").first().fill("지표 정의·집계 쿼리·대시보드 수치 검증");
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${SHOTS}/desk-11-role-edited.png` });
+
+  await page.locator("[data-testid=role-close]").click();
+  const headerRoles = await page.locator("header").innerText();
+  assert(headerRoles.includes("6역할"), "헤더 역할 수가 6으로 바뀐다");
+  assert((await page.locator("button", { hasText: "@다나" }).count()) > 0, "지목 칩에 새 봇 @다나가 생긴다");
+
+  // 새 역할이 실제 대화에서 자기 차례에 답한다 (턴이 남은 새 방에서 확인)
+  await page.locator("[data-testid=new-room]").click();
+  await page.waitForSelector("#room-title", { timeout: 5000 });
+  await page.locator("#room-title").fill("역할 테스트 방");
+  await page.locator("#room-goal").fill("지표 정리");
+  await page.locator("[data-testid=create-room-submit]").click();
+  await page.waitForTimeout(400);
+
+  await sendGoal(page, "@다나 지표 정리도 같이 봐줘");
+  await page.waitForSelector("text=데이터담당 자리에서 볼 것만 적었습니다", { timeout: 15000 });
+  assert(true, "새 역할(데이터담당)이 채팅에서 자기 차례에 답한다");
+  await page.screenshot({ path: `${SHOTS}/desk-11b-role-in-chat.png` });
+  if (await page.locator("[data-testid=stop-header]").isEnabled()) {
+    await page.locator("[data-testid=stop-header]").click();
+    await page.waitForTimeout(400);
+  }
+
+  await page.locator("[data-testid=open-role-manager-head]").click();
+  const addedRow = page.locator("[data-testid^=role-row-]", { hasText: "데이터담당" }).first();
+  await addedRow.locator("button", { hasText: "고치기" }).click();
+  await addedRow.locator("[data-testid^=role-delete-]").click();
+  await addedRow.locator("[data-testid^=role-delete-confirm-]").click();
+  await page.waitForTimeout(250);
+  assert((await page.locator("[data-testid^=role-row-]").count()) === 5, "역할을 빼면 5개로 돌아온다");
+
+  await page.locator("[data-testid=role-add]").click();
+  await page.waitForTimeout(200);
+  await page.locator("[data-testid=role-reset]").click();
+  await page.locator("[data-testid=role-reset-confirm]").click();
+  await page.waitForTimeout(250);
+  assert((await page.locator("[data-testid^=role-row-]").count()) === 5, "기본 5역할로 초기화된다");
+  await page.screenshot({ path: `${SHOTS}/desk-12-role-reset.png` });
+  await page.locator("[data-testid=role-close]").click();
+  await page.waitForTimeout(200);
+  const headerAfterReset = await page.locator("header").innerText();
+  assert(headerAfterReset.includes("5역할"), "초기화 뒤 헤더가 5역할로 돌아온다");
+
   const deskOverflow = await overflow(page);
   assert(deskOverflow <= 1, `데스크톱 가로 넘침 없음 (${deskOverflow}px)`);
 
@@ -233,6 +297,20 @@ try {
 
   await m.locator("[data-testid=seg-chat]").click();
   await m.waitForTimeout(300);
+
+  // 역할 관리 (모바일 드로어)
+  await m.locator("[data-testid=open-drawer]").click();
+  await m.locator("[data-testid=open-role-manager-sidebar]").last().click();
+  await m.waitForSelector("text=역할 관리", { timeout: 5000 });
+  await m.waitForTimeout(300);
+  const mRoleRows = await m.locator("[data-testid^=role-row-]").count();
+  assert(mRoleRows === 5, `모바일 역할 관리에 역할 5개 (${mRoleRows})`);
+  const mRoleOverflow = await overflow(m);
+  assert(mRoleOverflow <= 1, `모바일 역할 관리 가로 넘침 없음 (${mRoleOverflow}px)`);
+  await m.screenshot({ path: `${SHOTS}/mob-06-roles.png` });
+  await m.locator("[data-testid=role-close]").click();
+  await m.waitForTimeout(250);
+
   const mobOverflow = await overflow(m);
   assert(mobOverflow <= 1, `모바일 393 가로 넘침 없음 (${mobOverflow}px)`);
   await m.screenshot({ path: `${SHOTS}/mob-05-chat.png`, fullPage: false });

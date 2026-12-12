@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { MuriEngine } from "@/lib/engine";
 import { loadState } from "@/lib/storage";
-import { roleDef } from "@/lib/roles";
+import { MAX_ROLES } from "@/lib/roles";
 import type { RoleId } from "@/lib/types";
 import { Sidebar } from "./Sidebar";
 import { ChatStream } from "./ChatStream";
@@ -11,6 +11,7 @@ import { Composer } from "./Composer";
 import { RightPanel, LiveView, VaultView, type RightTab } from "./RightPanel";
 import { ArtifactDetail } from "./ArtifactDetail";
 import { BotSettings } from "./BotSettings";
+import { RoleManager } from "./RoleManager";
 import { Badge, Button, Dot } from "./ui";
 
 function stageOf(state: string): { label: string; tone: "green" | "amber" | "gray" | "coral" | "blue" } {
@@ -36,6 +37,7 @@ export function MuriApp() {
   const [artifactOpen, setArtifactOpen] = useState<string | null>(null);
   const [settingsRole, setSettingsRole] = useState<RoleId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [roleManagerOpen, setRoleManagerOpen] = useState(false);
   const [drawer, setDrawer] = useState(false);
 
   useEffect(() => {
@@ -79,6 +81,7 @@ export function MuriApp() {
             setSettingsRole(role);
             setSettingsOpen(true);
           }}
+          onManageRoles={() => setRoleManagerOpen(true)}
         />
       </div>
 
@@ -91,6 +94,10 @@ export function MuriApp() {
               onOpenBot={(role) => {
                 setSettingsRole(role);
                 setSettingsOpen(true);
+              }}
+              onManageRoles={() => {
+                setDrawer(false);
+                setRoleManagerOpen(true);
               }}
               onClose={() => setDrawer(false)}
             />
@@ -119,7 +126,7 @@ export function MuriApp() {
               </Badge>
             </div>
             <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-3">
-              <span className="hidden sm:inline">5역할</span>
+              <span className="hidden sm:inline">{state.bots.length}역할</span>
               <span className="hidden sm:inline">·</span>
               <span>
                 {room.turn}/{room.rules.maxTurns}턴
@@ -133,23 +140,29 @@ export function MuriApp() {
           </div>
 
           <div className="hidden items-center gap-1 md:flex">
-            {engine.state.bots.map((b) => {
-              const r = roleDef(b.role);
-              return (
-                <button
-                  key={b.id}
-                  onClick={() => {
-                    setSettingsRole(b.role);
-                    setSettingsOpen(true);
-                  }}
-                  title={`${r.label} · ${b.name}`}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[10px] font-bold text-white"
-                  style={{ background: b.provider === "demo" ? `${r.color}AA` : r.color }}
-                >
-                  {r.emoji}
-                </button>
-              );
-            })}
+            {state.bots.map((b) => (
+              <button
+                key={b.id}
+                onClick={() => {
+                  setSettingsRole(b.role);
+                  setSettingsOpen(true);
+                }}
+                title={`${b.label} · ${b.name}`}
+                data-testid={`head-role-${b.role}`}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-[10px] font-bold text-white"
+                style={{ background: b.provider === "demo" ? `${b.color}AA` : b.color }}
+              >
+                {b.emoji}
+              </button>
+            ))}
+            <button
+              onClick={() => setRoleManagerOpen(true)}
+              data-testid="open-role-manager-head"
+              title="역할 관리 (추가·수정·삭제)"
+              className="flex h-6 items-center rounded-md border border-line px-1.5 text-[10px] font-bold text-ink-2 hover:border-coral hover:text-coral"
+            >
+              {state.bots.length}/{MAX_ROLES} +
+            </button>
           </div>
 
           <Button
@@ -223,8 +236,14 @@ export function MuriApp() {
             setSettingsOpen(false);
             setSettingsRole(null);
           }}
+          onManageRoles={() => {
+            setSettingsOpen(false);
+            setSettingsRole(null);
+            setRoleManagerOpen(true);
+          }}
         />
       ) : null}
+      {roleManagerOpen ? <RoleManager engine={engine} onClose={() => setRoleManagerOpen(false)} /> : null}
     </div>
   );
 }

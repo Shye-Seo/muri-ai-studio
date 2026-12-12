@@ -51,7 +51,7 @@ function LiveDev({ room, onOpenArtifact }: { room: Room; onOpenArtifact: (id: st
               >
                 {workRole.emoji}
               </span>
-              <span className="text-[12px] font-semibold text-ink">{workRole.defaultName}</span>
+              <span className="text-[12px] font-semibold text-ink">{workRole.name}</span>
               <span className="truncate text-[11px] text-ink-3">
                 {streaming ? "작성 중" : lastEvent ? lastEvent.path : room.goal || "—"}
               </span>
@@ -67,7 +67,7 @@ function LiveDev({ room, onOpenArtifact }: { room: Room; onOpenArtifact: (id: st
             </div>
             <div className="mt-1 flex items-center justify-between text-[10.5px] text-ink-3">
               <span>{streaming ? "편집 진행 62%" : "마지막 작업 완료"}</span>
-              <span>다음: {room.nextHint ? roleDef(room.nextHint).defaultName : "—"}</span>
+              <span>다음: {room.nextHint ? roleDef(room.nextHint).name : "—"}</span>
             </div>
           </div>
         ) : (
@@ -105,7 +105,7 @@ function LiveDev({ room, onOpenArtifact }: { room: Room; onOpenArtifact: (id: st
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[11.5px] font-medium text-ink">{e.path}</span>
                       <span className="block text-[10px] text-ink-3">
-                        {e.role ? roleDef(e.role).defaultName : "—"} · {hhmm(e.createdAt)}
+                        {e.role ? roleDef(e.role).name : "—"} · {hhmm(e.createdAt)}
                       </span>
                     </span>
                     <span className="flex-none text-[10.5px]">
@@ -270,7 +270,7 @@ function Vault({ room, onOpenArtifact }: { room: Room; onOpenArtifact: (id: stri
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] font-semibold text-ink">{a.title}</span>
                   <span className="block truncate text-[10px] text-ink-3">
-                    v{a.version} · {a.role ? roleDef(a.role).defaultName : "—"} · {kindLabel(a.kind)}
+                    v{a.version} · {a.role ? roleDef(a.role).name : "—"} · {kindLabel(a.kind)}
                   </span>
                 </span>
                 <span className="flex-none">
@@ -322,7 +322,7 @@ function Board({ room }: { room: Room }) {
                       style={{ background: t.role ? roleDef(t.role).color : "#A79B8B" }}
                     />
                     <span className="min-w-0 flex-1 text-[12px] text-ink">{t.title}</span>
-                    <span className="text-[10px] text-ink-3">{t.role ? roleDef(t.role).defaultName : "—"}</span>
+                    <span className="text-[10px] text-ink-3">{t.role ? roleDef(t.role).name : "—"}</span>
                   </div>
                 </div>
               ))}

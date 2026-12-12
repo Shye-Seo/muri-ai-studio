@@ -1,7 +1,7 @@
-import { roleDef } from "./roles";
 import type { BotConfig, Room, RoleId, SteerInterpretation } from "./types";
 
-const TARGET_WORDS: { re: RegExp; role: RoleId }[] = [
+/** 기본 5역할의 말버릇 — 사용자가 바꾼 역할에는 이름·직책명으로 먼저 맞춘다 */
+const BUILTIN_WORDS: { re: RegExp; role: RoleId }[] = [
   { re: /화면|디자인|시안|UI|레이아웃|프리/i, role: "design" },
   { re: /개발|코드|구현|API|DB|벡/i, role: "dev" },
   { re: /기획|요구사항|범위|AC|모아/i, role: "plan" },
@@ -28,15 +28,22 @@ export function interpretSteer(text: string, bots: BotConfig[], room: Room): Ste
   const t = text.trim();
   let target: RoleId | null = null;
 
+  // 1) @봇이름
   for (const bot of bots) {
     if (t.includes(`@${bot.name}`)) {
       target = bot.role;
       break;
     }
   }
+  // 2) 사용자가 지은 직책명·짧은 이름
   if (!target) {
-    const found = TARGET_WORDS.find((w) => w.re.test(t));
-    if (found) target = found.role;
+    const byLabel = bots.find((b) => (b.label.length >= 2 && t.includes(b.label)) || (b.short.length >= 2 && t.includes(b.short)));
+    if (byLabel) target = byLabel.role;
+  }
+  // 3) 기본 5역할의 말버릇 (그 역할이 아직 방에 있을 때만)
+  if (!target) {
+    const word = BUILTIN_WORDS.find((w) => w.re.test(t) && bots.some((b) => b.role === w.role));
+    if (word) target = word.role;
   }
   if (!target && /전원|모두|다시|전체/.test(t)) target = null;
 
@@ -47,8 +54,10 @@ export function interpretSteer(text: string, bots: BotConfig[], room: Room): Ste
     (m) => m.kind === "steer" && m.meta.steerStatus !== "superseded",
   ).length;
 
+  const targetBot = target ? bots.find((b) => b.role === target) : undefined;
+
   return {
-    target: target ? `${roleDef(target).label}(${roleDef(target).defaultName})` : "전원",
+    target: targetBot ? `${targetBot.label}(${targetBot.name})` : "전원",
     scope: scopeLabels.join(" · "),
     replaced,
     keepTurn: true,
@@ -60,6 +69,13 @@ export function formatInterpretation(i: SteerInterpretation, room: Room): string
     room.turn + 1,
     room.rules.maxTurns,
   )}/${room.rules.maxTurns})`;
+}
+
+/** "운영 해석" 카드에서 대상 역할을 다시 찾을 때 (직책명·봇 이름이 바뀌어도) */
+export function roleFromTargetText(bots: BotConfig[], target: string): RoleId | null {
+  const head = target.split("(")[0]?.trim();
+  const found = bots.find((b) => b.label === head || b.name === head);
+  return found?.role ?? null;
 }
 
 export const QUICK_ACTIONS: { id: string; label: string; text: string }[] = [

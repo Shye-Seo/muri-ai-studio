@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAllowedBaseUrl, resolveBaseUrl } from "@/lib/providers";
+import { resolveApiKey } from "@/lib/server-keys";
 import type { ProviderId } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -177,9 +178,14 @@ export async function POST(request: Request) {
   if (!body.model) {
     return NextResponse.json({ error: { code: "request", message: "모델명이 비어 있습니다" } }, { status: 400 });
   }
-  if (body.provider !== "ollama" && !body.apiKey) {
-    return NextResponse.json({ error: { code: "auth", message: "API 키가 없습니다" } }, { status: 401 });
+  const apiKey = resolveApiKey(body.provider, body.apiKey);
+  if (body.provider !== "ollama" && !apiKey) {
+    return NextResponse.json(
+      { error: { code: "auth", message: "API 키가 없습니다(봇 설정 또는 서버 환경변수 MURI_..._API_KEY)" } },
+      { status: 401 },
+    );
   }
+  body = { ...body, apiKey: apiKey ?? "" };
   const base = resolveBaseUrl(body.provider, body.baseUrl);
   if (!isAllowedBaseUrl(base)) {
     return NextResponse.json(

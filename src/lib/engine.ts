@@ -6,6 +6,7 @@ import {
   needsReview,
   overBudget,
   reviewerRole,
+  reviewerRoleOf,
   reviewTarget,
   taskSignature,
 } from "./orchestrator";
@@ -18,9 +19,9 @@ import {
 } from "./prompt";
 import { estimateCost, estimateTokens, providerPreset } from "./providers";
 import { mechanicalChecks, parseReview, reviewStateFromVerdict, validateReview } from "./review";
-import { roleDef } from "./roles";
-import { QUICK_ACTIONS, interpretSteer } from "./steer";
-import { createRoom, saveState } from "./storage";
+import { DEFAULT_ROLES, MAX_ROLES, MIN_ROLES, botFromRole, roleDef, setRoleRegistry } from "./roles";
+import { QUICK_ACTIONS, interpretSteer, roleFromTargetText } from "./steer";
+import { createRoleBot, createRoom, sanitizeRoomRoles, saveState } from "./storage";
 import { isNoProgress, parseTurnResult } from "./turn";
 import type {
   AppState,
@@ -99,6 +100,7 @@ export class MuriEngine {
 
   constructor(initial: AppState, deps: Partial<EngineDeps> = {}) {
     this.state = initial;
+    setRoleRegistry(initial.bots);
     this.deps = {
       transport: deps.transport ?? defaultTransport,
       instant: deps.instant ?? false,
@@ -116,6 +118,8 @@ export class MuriEngine {
   };
 
   private emit(commit = true): void {
+    // 화면 컴포넌트가 역할 정보를 id 로 찾을 수 있게 매번 동기화한다
+    setRoleRegistry(this.state.bots);
     this.state.savedAt = this.deps.now!();
     if (commit) this.deps.persist?.(this.state);
     this.listeners.forEach((l) => l());
@@ -129,24 +133,32 @@ export class MuriEngine {
     return this.state.bots.find((b) => b.role === role && !b.muted);
   }
 
+  /** 방을 옮겨 다니는 중에도 원래 방에 써야 하는 작업이 있다(진행 중 턴) */
+  private roomById(id?: string): Room {
+    return (id && this.state.rooms.find((r) => r.id === id)) || this.room;
+  }
+
   /* ------------------------------- 메시지 헬퍼 ------------------------------- */
 
-  private push(partial: Omit<Message, "id" | "roomId" | "createdAt" | "meta"> & { meta?: Message["meta"] }): Message {
+  private push(
+    partial: Omit<Message, "id" | "roomId" | "createdAt" | "meta"> & { meta?: Message["meta"] },
+    room: Room = this.room,
+  ): Message {
     const msg: Message = {
       id: uid("msg"),
-      roomId: this.room.id,
+      roomId: room.id,
       createdAt: this.deps.now!(),
       meta: partial.meta ?? {},
       ...partial,
     };
-    this.room.messages.push(msg);
+    room.messages.push(msg);
     return msg;
   }
 
-  private note(text: string): void {
-    const last = this.room.messages[this.room.messages.length - 1];
+  private note(text: string, room: Room = this.room): void {
+    const last = room.messages[room.messages.length - 1];
     if (last && last.kind === "system" && last.body === text) return; // 같은 안내 중복 방지
-    this.push({ kind: "system", author: "system", body: text, turn: this.room.turn, state: "done" });
+    this.push({ kind: "system", author: "system", body: text, turn: room.turn, state: "done" }, room);
   }
 
   /* --------------------------------- 사용자 --------------------------------- */
@@ -171,7 +183,7 @@ export class MuriEngine {
 
     const mentioned: RoleId[] = [];
     for (const m of clean.matchAll(/@([가-힣A-Za-z0-9_]+)/g)) {
-      const found = this.state.bots.find((b) => b.name === m[1]);
+      const found = this.state.bots.find((b) => b.name === m[1] || b.label === m[1] || b.short === m[1]);
       if (found && !mentioned.includes(found.role)) mentioned.push(found.role);
     }
     if (mentioned.length) room.pendingMentions = mentioned;
@@ -260,7 +272,7 @@ export class MuriEngine {
       turn: room.turn,
       state: "streaming",
       meta: { provider: bot.provider, model: bot.model },
-    });
+    }, room);
     this.emit();
 
     const controller = new AbortController();
@@ -284,6 +296,7 @@ export class MuriEngine {
       raw = demoBotResponse({
         role: bot.role,
         name: bot.name,
+        label: bot.label,
         goal: room.goal,
         turn: room.turn,
         phase,
@@ -294,7 +307,7 @@ export class MuriEngine {
       if (!typed) return false;
     } else {
       try {
-        const messages = buildTurnMessages({ bot, room, directive, reason });
+        const messages = buildTurnMessages({ bot, room, bots: this.state.bots, directive, reason });
         const result = await this.deps.transport({ bot, messages, signal: controller.signal });
         if (result.error) error = result.error;
         else raw = result.text;
@@ -325,9 +338,9 @@ export class MuriEngine {
     if (message.meta.error) return false;
 
     const created = room.artifacts.filter((a) => message.meta.artifactIds?.includes(a.id));
-    if (needsReview(bot.role, created)) {
+    if (needsReview(bot.role, created, this.state.bots)) {
       const target = reviewTarget(created);
-      if (target) await this.runReview(bot.role, target);
+      if (target) await this.runReview(bot.role, target, room);
     }
 
     this.lastTaskSig = taskSignature(room);
@@ -375,11 +388,11 @@ export class MuriEngine {
     if (!message.body.includes("(중단됨")) {
       message.body = this.cancelledBody(message.body);
     }
-    const room = this.room;
+    const room = this.roomById(message.roomId);
     room.state = "paused";
     room.stopReason = "paused";
     room.stoppedCount += 1;
-    this.note(STOP_NOTE);
+    this.note(STOP_NOTE, room);
     this.emit();
   }
 
@@ -395,8 +408,8 @@ export class MuriEngine {
           : error.code === "network"
             ? "연결 실패 — 주소(로컬이면 Ollama 실행 여부)를 확인하세요."
             : "제공자 장애(5xx) — 잠시 뒤 다시 시도하세요.";
-    this.note(`${bot.name} 호출 실패 · ${label} ${error.message ? `(${error.message})` : ""}`);
-    const room = this.room;
+    const room = this.roomById(message.roomId);
+    this.note(`${bot.name} 호출 실패 · ${label} ${error.message ? `(${error.message})` : ""}`, room);
     room.state = "paused";
     room.stopReason = "failed";
     this.emit();
@@ -404,7 +417,7 @@ export class MuriEngine {
 
   /** 산출물 추출 · 작업 보드 · 턴 카운터 · 다음 발언자 반영 */
   private applyBotOutput(bot: BotConfig, message: Message, raw: string): void {
-    const room = this.room;
+    const room = this.roomById(message.roomId);
     const parsed = parseTurnResult(raw, this.state.bots);
     const extracted = extractArtifacts(raw);
     const created: Artifact[] = [];
@@ -481,10 +494,10 @@ export class MuriEngine {
     room.nextHint = parsed.next;
     room.pendingMentions = room.pendingMentions.filter((r) => r !== bot.role);
 
-    if (!parsed.next && parsed.task?.status === "done" && bot.role === "ops") {
+    if (!parsed.next && parsed.task?.status === "done" && bot.role === reviewerRoleOf(this.state.bots) && this.reviewerClosesRound(bot.role)) {
       room.state = "done";
       room.stopReason = "complete";
-      this.note("운영담당이 라운드를 닫았습니다. 산출물은 자료함에, 변경 이력은 실시간 개발에 남아 있습니다.");
+      this.note(`${bot.label}(${bot.name})이 라운드를 닫았습니다. 산출물은 자료함에, 변경 이력은 실시간 개발에 남아 있습니다.`, room);
     }
 
     const bodies = room.messages
@@ -494,22 +507,34 @@ export class MuriEngine {
     if (isNoProgress(bodies, sig, this.lastTaskSig) && room.state === "running") {
       room.state = "paused";
       room.stopReason = "no_progress";
-      this.note("최근 3개 답변이 거의 같은 결론입니다. 합의가 아니라 동조일 수 있어 자동 진행을 멈췄습니다.");
+      this.note("최근 3개 답변이 거의 같은 결론입니다. 합의가 아니라 동조일 수 있어 자동 진행을 멈췄습니다.", room);
     }
+  }
+
+  /** 검수 담당이 라운드를 닫아도 되는가 — 뒤에 아직 말할 역할이 남아 있으면 닫지 않는다 */
+  private reviewerClosesRound(role: RoleId): boolean {
+    const usable = this.state.bots.filter((b) => !b.muted);
+    const index = usable.findIndex((b) => b.role === role);
+    if (index < 0) return false;
+    const gate = this.state.bots.find((b) => b.role === "biz")?.role;
+    return usable.slice(index + 1).every((b) => b.role === gate);
   }
 
   /* -------------------------------- 1차 검수 -------------------------------- */
 
-  private async runReview(authorRole: RoleId, target: Artifact): Promise<void> {
-    const room = this.room;
-    const rRole = reviewerRole(authorRole);
+  private async runReview(authorRole: RoleId, target: Artifact, room: Room = this.room): Promise<void> {
+    const rRole = reviewerRole(authorRole, this.state.bots);
+    if (!rRole) {
+      this.note("검수 담당 역할이 없어 1차 검수를 건너뜁니다. 역할 관리에서 1차 검수 담당을 지정하세요.", room);
+      return;
+    }
     const reviewer = this.bot(rRole);
     if (!reviewer) {
-      this.note("검수할 봇이 없어 1차 검수를 건너뜁니다.");
+      this.note("검수 담당 봇이 음소거 상태라 1차 검수를 건너뜁니다.", room);
       return;
     }
     if (reviewer.provider === "manual_bridge") {
-      this.note(`${reviewer.name}가 수동 브릿지라 1차 검수를 자동으로 돌릴 수 없습니다. 자료함에서 직접 확인하세요.`);
+      this.note(`${reviewer.name}가 수동 브릿지라 1차 검수를 자동으로 돌릴 수 없습니다. 자료함에서 직접 확인하세요.`, room);
       return;
     }
 
@@ -522,7 +547,7 @@ export class MuriEngine {
       turn: room.turn,
       state: "streaming",
       meta: { provider: reviewer.provider, model: reviewer.model },
-    });
+    }, room);
     this.emit();
 
     let text = "";
@@ -537,7 +562,13 @@ export class MuriEngine {
       this.emit();
     } else {
       try {
-        const messages = buildReviewMessages({ bot: reviewer, room, targetBody: target.body, targetPath: target.path });
+        const messages = buildReviewMessages({
+          bot: reviewer,
+          room,
+          bots: this.state.bots,
+          targetBody: target.body,
+          targetPath: target.path,
+        });
         const result = await this.deps.transport({ bot: reviewer, messages, signal: new AbortController().signal });
         if (result.error) {
           this.failMessage(message, result.error, reviewer);
@@ -555,7 +586,7 @@ export class MuriEngine {
 
     const checks = mechanicalChecks(target.body, target.kind);
     if (!review) {
-      this.note(`${reviewer.name}의 검수 응답에서 판정을 읽지 못했습니다. 사람이 직접 확인해야 합니다.`);
+      this.note(`${reviewer.name}의 검수 응답에서 판정을 읽지 못했습니다. 사람이 직접 확인해야 합니다.`, room);
       room.state = "paused";
       room.stopReason = "failed";
       this.emit();
@@ -593,16 +624,16 @@ export class MuriEngine {
       const attempts = room.reviewAttempts[target.path];
       if (attempts <= 2) {
         room.pendingMentions = [authorRole];
-        this.note(`검수 조건부 통과(${attempts}회차) — ${roleDef(authorRole).label}에게 수정 1건을 자동 전달했습니다.`);
+        this.note(`검수 조건부 통과(${attempts}회차) — ${roleDef(authorRole).label}에게 수정 1건을 자동 전달했습니다.`, room);
       } else {
         room.state = "paused";
         room.stopReason = "failed";
-        this.note("같은 지적이 2회 반복됐습니다. 요구사항이 애매한 것으로 보고 사람을 호출합니다.");
+        this.note("같은 지적이 2회 반복됐습니다. 요구사항이 애매한 것으로 보고 사람을 호출합니다.", room);
       }
     } else if (validated.verdict === "FAIL") {
       room.state = "paused";
       room.stopReason = "failed";
-      this.note("검수 반려(FAIL) — 자동 진행을 멈추고 사람을 호출합니다.");
+      this.note("검수 반려(FAIL) — 자동 진행을 멈추고 사람을 호출합니다.", room);
     }
 
     this.emit();
@@ -615,11 +646,12 @@ export class MuriEngine {
     const source = bot.model || bot.manualSource || "피클";
     const prompt = buildBridgePrompt({
       botName: bot.name,
-      roleLabel: roleDef(bot.role).label,
-      rolePrompt: bot.systemPrompt || roleDef(bot.role).defaultPrompt,
+      roleLabel: bot.label,
+      rolePrompt: bot.systemPrompt,
+      roles: this.state.bots.map((b) => b.role),
       goal: room.goal,
       recent: recentLines(room, 6, 320),
-      request: `${reason}에 따라 ${roleDef(bot.role).label} 산출물을 낼 차례다.`,
+      request: `${reason}에 따라 ${bot.label} 산출물을 낼 차례다.`,
       source,
       directive: room.steerDirective,
     });
@@ -770,7 +802,7 @@ export class MuriEngine {
     if (room.state === "running") await this.stop();
 
     const interpretation = interpretSteer(clean, this.state.bots, room);
-    const targetRole = this.state.bots.find((b) => interpretation.target.startsWith(roleDef(b.role).label))?.role;
+    const targetRole = roleFromTargetText(this.state.bots, interpretation.target);
     const message = this.push({
       kind: "steer",
       author: "user",
@@ -780,7 +812,7 @@ export class MuriEngine {
       meta: {
         interpretation,
         steerStatus: opts.autoConfirm ? "confirmed" : "pending",
-        targetRole,
+        targetRole: targetRole ?? undefined,
       },
     });
     room.state = "paused";
@@ -903,6 +935,12 @@ export class MuriEngine {
   setActiveRoom(id: string): void {
     if (!this.state.rooms.some((r) => r.id === id)) return;
     this.stopRequested = true;
+    const previous = this.room;
+    if (previous && previous.id !== id && previous.state === "running") {
+      // 진행 중이던 방은 멈춘 상태로 남긴다(다른 방에서 계속 도는 것처럼 보이지 않게)
+      previous.state = "paused";
+      previous.stopReason = "paused";
+    }
     this.state.activeRoomId = id;
     this.emit();
   }
@@ -910,6 +948,12 @@ export class MuriEngine {
   createRoom(title: string, goal: string): Room {
     const room = createRoom(title || "새 방", goal);
     room.state = "idle";
+    const previous = this.room;
+    if (previous && previous.state === "running") {
+      previous.state = "paused";
+      previous.stopReason = "paused";
+    }
+    this.stopRequested = true;
     this.state.rooms.unshift(room);
     this.state.activeRoomId = room.id;
     this.emit();
@@ -918,6 +962,94 @@ export class MuriEngine {
 
   replaceState(next: AppState): void {
     this.state = next;
+    this.state.rooms.forEach((room) => sanitizeRoomRoles(room, this.state.bots));
+    this.emit();
+  }
+
+  /* --------------------------------- 역할 관리 --------------------------------- */
+
+  /** 역할 추가 — 8개를 넘기면 null. 검수 담당 앞에 넣어 마무리 역할이 마지막에 남게 한다. */
+  addRole(overrides: Partial<BotConfig> = {}): BotConfig | null {
+    if (this.state.bots.length >= MAX_ROLES) return null;
+    const bot = createRoleBot(this.state.bots, overrides);
+    const reviewerIndex = this.state.bots.findIndex((b) => b.reviewer);
+    if (reviewerIndex >= 0) this.state.bots.splice(reviewerIndex, 0, bot);
+    else this.state.bots.push(bot);
+    this.emit();
+    return bot;
+  }
+
+  /** 역할 정보(직책명·이름·설명·아이콘·색) 수정 */
+  updateRole(role: RoleId, patch: Partial<BotConfig>): void {
+    const bot = this.state.bots.find((b) => b.role === role);
+    if (!bot) return;
+    if (typeof patch.label === "string") bot.label = patch.label;
+    if (typeof patch.short === "string") bot.short = patch.short;
+    if (typeof patch.name === "string") bot.name = patch.name;
+    if (typeof patch.emoji === "string") bot.emoji = patch.emoji.slice(0, 2) || bot.emoji;
+    if (typeof patch.color === "string" && /^#[0-9a-fA-F]{6}$/.test(patch.color)) bot.color = patch.color;
+    if (typeof patch.soft === "string" && /^#[0-9a-fA-F]{6}$/.test(patch.soft)) bot.soft = patch.soft;
+    if (typeof patch.summary === "string") bot.summary = patch.summary;
+    this.emit();
+  }
+
+  /** 역할 삭제 — 2개 밑으로는 못 내린다 */
+  removeRole(role: RoleId): boolean {
+    if (this.state.bots.length <= MIN_ROLES) return false;
+    const index = this.state.bots.findIndex((b) => b.role === role);
+    if (index < 0) return false;
+    const [removed] = this.state.bots.splice(index, 1);
+    if (removed.reviewer && this.state.bots.length) {
+      const next = this.state.bots[Math.min(index, this.state.bots.length - 1)];
+      next.reviewer = true;
+    }
+    this.state.rooms.forEach((room) => sanitizeRoomRoles(room, this.state.bots));
+    this.note(`역할 '${removed.label}(${removed.name})'을 뺐습니다. 이 역할의 지난 발언과 산출물은 그대로 남습니다.`);
+    this.emit();
+    return true;
+  }
+
+  /** 1차 검수 담당 지정 (한 명만) */
+  setReviewer(role: RoleId): void {
+    const target = this.state.bots.find((b) => b.role === role);
+    if (!target) return;
+    this.state.bots.forEach((b) => {
+      b.reviewer = b.role === role;
+    });
+    this.emit();
+  }
+
+  /** 역할 순서 바꾸기 — 라운드 순서가 곧 이 순서다 */
+  moveRole(role: RoleId, delta: -1 | 1): void {
+    const index = this.state.bots.findIndex((b) => b.role === role);
+    const next = index + delta;
+    if (index < 0 || next < 0 || next >= this.state.bots.length) return;
+    const [bot] = this.state.bots.splice(index, 1);
+    this.state.bots.splice(next, 0, bot);
+    this.emit();
+  }
+
+  /** 기본 5역할로 초기화 — AI 연결(제공자·모델·키)은 살린다 */
+  resetRoles(): void {
+    const previous = this.state.bots;
+    const bots = DEFAULT_ROLES.map((def) => {
+      const keep = previous.find((b) => b.role === def.id);
+      const fresh = botFromRole(def);
+      if (!keep) return fresh;
+      return {
+        ...fresh,
+        provider: keep.provider,
+        model: keep.model,
+        apiKey: keep.apiKey,
+        baseUrlOverride: keep.baseUrlOverride,
+        manualSource: keep.manualSource,
+        temperature: keep.temperature,
+        maxTokens: keep.maxTokens,
+      };
+    });
+    this.state.bots = bots;
+    this.state.rooms.forEach((room) => sanitizeRoomRoles(room, bots));
+    this.note("역할을 기본 5역할(모아·벡·프리·큐·셈)로 되돌렸습니다. AI 연결 설정은 유지했습니다.");
     this.emit();
   }
 

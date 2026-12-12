@@ -1,7 +1,5 @@
 import type { BotConfig, RoleId, TurnTask } from "./types";
 
-const ROLE_IDS: RoleId[] = ["plan", "dev", "design", "ops", "biz"];
-
 export interface ParsedTurn {
   say: string;
   next: RoleId | null;
@@ -12,10 +10,13 @@ export interface ParsedTurn {
 function asRole(value: unknown, bots: BotConfig[]): RoleId | null {
   if (typeof value !== "string") return null;
   const v = value.trim().replace(/^@/, "");
-  if ((ROLE_IDS as string[]).includes(v)) return v as RoleId;
+  if (!v) return null;
+  const byRole = bots.find((b) => b.role === v);
+  if (byRole) return byRole.role;
   const byName = bots.find((b) => b.name === v);
   if (byName) return byName.role;
-  if (v === "전원" || v === "all" || v === "user" || v === "사람") return null;
+  const byLabel = bots.find((b) => b.label === v || b.short === v);
+  if (byLabel) return byLabel.role;
   return null;
 }
 

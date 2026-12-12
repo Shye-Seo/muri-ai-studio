@@ -69,7 +69,7 @@ export function ArtifactDetail({
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-ink-3">
-            {role ? `${role.label} ${role.defaultName}` : "시스템"} · {hhmm(artifact.createdAt)} ·{" "}
+            {role ? `${role.label} ${role.name}` : "시스템"} · {hhmm(artifact.createdAt)} ·{" "}
             {formatBytes(artifact.body.length)}
           </span>
           <div className="flex flex-wrap gap-1.5">

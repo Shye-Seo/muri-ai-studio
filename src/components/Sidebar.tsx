@@ -3,7 +3,6 @@
 import React, { useRef, useState } from "react";
 import type { AppState, RoleId } from "@/lib/types";
 import type { MuriEngine } from "@/lib/engine";
-import { roleDef } from "@/lib/roles";
 import { providerBadge, providerPreset } from "@/lib/providers";
 import { parseImportedState, serializeState } from "@/lib/storage";
 import { budgetPercent } from "@/lib/orchestrator";
@@ -31,11 +30,13 @@ export function Sidebar({
   state,
   onOpenBot,
   onClose,
+  onManageRoles,
 }: {
   engine: MuriEngine;
   state: AppState;
   onOpenBot: (role: RoleId) => void;
   onClose?: () => void;
+  onManageRoles?: () => void;
 }) {
   const [roomModal, setRoomModal] = useState(false);
   const [title, setTitle] = useState("");
@@ -79,7 +80,7 @@ export function Sidebar({
           <div className="jua flex items-center gap-1 text-[17px] leading-none">
             무리 <span className="rounded bg-[#F1E9DC] px-1 text-[10px] font-normal text-ink-2">v2</span>
           </div>
-          <div className="mt-0.5 text-[10.5px] text-ink-3">MURI · 5역할 협업방</div>
+          <div className="mt-0.5 text-[10.5px] text-ink-3">MURI · {state.bots.length}역할 협업방</div>
         </div>
         {onClose ? (
           <button onClick={onClose} className="rounded-lg px-2 py-1 text-ink-3 lg:hidden" aria-label="닫기">
@@ -125,14 +126,24 @@ export function Sidebar({
       </div>
 
       <div className="mt-2 flex items-center justify-between border-t border-line px-3.5 pt-2.5">
-        <span className="text-[11.5px] font-bold text-ink-2">역할 5 · 고정</span>
+        <span className="flex items-center gap-1 text-[11.5px] font-bold text-ink-2">
+          역할 {state.bots.length}
+          {onManageRoles ? (
+            <button
+              onClick={onManageRoles}
+              data-testid="open-role-manager-sidebar"
+              className="rounded-md border border-line bg-panel px-1.5 py-[1px] text-[10.5px] font-semibold text-ink-2 hover:border-coral hover:text-coral"
+            >
+              관리
+            </button>
+          ) : null}
+        </span>
         <span className="text-[10.5px] text-ink-3" title="실제 모델(키)로 연결된 봇 수">
-          가동 {live}/5 · 실모델 {connected}
+          가동 {live}/{state.bots.length} · 실모델 {connected}
         </span>
       </div>
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {state.bots.map((b) => {
-          const role = roleDef(b.role);
           const preset = providerPreset(b.provider);
           const badge = providerBadge(b.provider);
           return (
@@ -145,14 +156,14 @@ export function Sidebar({
               }}
               className="mb-0.5 flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-[#F5EDE0]"
             >
-              <Avatar label={role.emoji} color={role.color} size={30} />
+              <Avatar label={b.emoji} color={b.color} size={30} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1">
                   <span className="truncate text-[12.5px] font-semibold text-ink">{b.name}</span>
                   {b.muted ? <Badge tone="gray">음소거</Badge> : null}
                 </span>
                 <span className="block truncate text-[10.5px] text-ink-3">
-                  {role.label} · {preset.short}
+                  {b.label} · {preset.short}
                   {b.provider !== "demo" && b.provider !== "manual_bridge" ? ` ${b.model}` : ""}
                 </span>
               </span>
@@ -204,7 +215,7 @@ export function Sidebar({
         open={roomModal}
         onClose={() => setRoomModal(false)}
         title="새 방 만들기"
-        subtitle="방마다 5역할 좌석이 기본으로 잡힙니다."
+        subtitle="방마다 지금 역할 구성이 그대로 쓰입니다."
         footer={
           <div className="flex justify-end gap-1.5">
             <Button variant="ghost" onClick={() => setRoomModal(false)}>

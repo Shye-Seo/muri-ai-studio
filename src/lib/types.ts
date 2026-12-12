@@ -1,4 +1,5 @@
-export type RoleId = "plan" | "dev" | "design" | "ops" | "biz";
+/** 역할 id — 기본은 plan·dev·design·ops·biz 이고, 사용자가 추가한 역할은 role_xxx 다. */
+export type RoleId = string;
 
 export type ProviderId =
   | "demo"
@@ -27,6 +28,22 @@ export interface BotConfig {
   id: string;
   role: RoleId;
   name: string;
+  /** 직책명 — 예: 기획담당 */
+  label: string;
+  /** 짧은 이름 — 예: 기획 */
+  short: string;
+  /** 아바타에 찍는 한 글자 */
+  emoji: string;
+  color: string;
+  soft: string;
+  /** 역할 한 줄 설명 */
+  summary: string;
+  /** 1차 검수 담당인가 (방 전체에서 하나만 true) */
+  reviewer: boolean;
+  /** 기본 5역할인가 (초기화·삭제 안내에 쓴다) */
+  builtin: boolean;
+  /** 초기화했을 때 돌아갈 기본 봇 이름 */
+  builtinDefaultName?: string;
   provider: ProviderId;
   model: string;
   baseUrlOverride?: string;

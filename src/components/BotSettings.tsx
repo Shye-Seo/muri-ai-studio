@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { BotConfig, ProviderId, RoleId } from "@/lib/types";
 import type { MuriEngine } from "@/lib/engine";
-import { roleDef } from "@/lib/roles";
 import { PROVIDER_PRESETS, maskKey, providerPreset } from "@/lib/providers";
 import { Avatar, Badge, Button, Modal } from "./ui";
 
@@ -13,13 +12,16 @@ export function BotSettings({
   engine,
   role,
   onClose,
+  onManageRoles,
 }: {
   engine: MuriEngine;
   role: RoleId | null;
   onClose: () => void;
+  onManageRoles?: () => void;
 }) {
-  const [selected, setSelected] = useState<RoleId>(role ?? "plan");
-  const bot = engine.state.bots.find((b) => b.role === selected);
+  const bots = engine.state.bots;
+  const [selected, setSelected] = useState<RoleId>(role ?? bots[0]?.role ?? "plan");
+  const bot = bots.find((b) => b.role === selected);
   const [draft, setDraft] = useState<BotConfig | null>(bot ?? null);
   const [testState, setTestState] = useState<{ kind: "idle" | "loading" | "ok" | "error"; message?: string }>({
     kind: "idle",
@@ -32,6 +34,11 @@ export function BotSettings({
     if (role) setSelected(role);
   }, [role]);
 
+  // 역할이 지워지면 남은 첫 역할로 옮긴다(빈 모달이 남지 않게)
+  useEffect(() => {
+    if (!bots.some((b) => b.role === selected) && bots.length) setSelected(bots[0].role);
+  }, [bots, selected]);
+
   useEffect(() => {
     const next = engine.state.bots.find((b) => b.role === selected) ?? null;
     setDraft(next ? { ...next } : null);
@@ -43,7 +50,6 @@ export function BotSettings({
   const free = preset.free;
 
   if (!draft || !bot) return null;
-  const roleMeta = roleDef(selected);
 
   function patch(next: Partial<BotConfig>) {
     setDraft((d) => (d ? { ...d, ...next } : d));
@@ -140,7 +146,7 @@ export function BotSettings({
       onClose={onClose}
       wide
       title="AI 연결 설정"
-      subtitle="역할 5개는 고정입니다. 각 역할에 어떤 AI를 앉힐지만 바꿉니다."
+      subtitle={`역할 ${bots.length}개 · 역할마다 어떤 AI를 앉힐지 정합니다. 직책명·개수는 역할 관리에서 바꿉니다.`}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
@@ -164,8 +170,7 @@ export function BotSettings({
       }
     >
       <div className="no-scrollbar mb-3 flex gap-1 overflow-x-auto">
-        {engine.state.bots.map((b) => {
-          const r = roleDef(b.role);
+        {bots.map((b) => {
           const active = b.role === selected;
           return (
             <button
@@ -176,11 +181,20 @@ export function BotSettings({
                 active ? "border-coral bg-coral-soft text-coral" : "border-line bg-panel text-ink-2"
               }`}
             >
-              <Avatar label={r.emoji} color={r.color} size={18} />
+              <Avatar label={b.emoji} color={b.color} size={18} />
               {b.name}
             </button>
           );
         })}
+        {onManageRoles ? (
+          <button
+            onClick={onManageRoles}
+            data-testid="open-role-manager"
+            className="flex flex-none items-center gap-1 rounded-xl border border-dashed border-line-strong px-2.5 py-1.5 text-[12px] font-semibold text-ink-3 hover:border-coral hover:text-coral"
+          >
+            + 역할 관리
+          </button>
+        ) : null}
       </div>
 
       <div className="mb-3 rounded-xl border border-teal/30 bg-teal-soft/60 px-3 py-2.5">
@@ -319,7 +333,7 @@ export function BotSettings({
               </div>
               <span className="mt-1 block text-[10.5px] text-ink-3">
                 저장된 키: <b>{maskKey(draft.apiKey)}</b> · 브라우저 localStorage 에만 저장되고 서버에는 저장하지 않습니다
-                (요청 때만 전달).
+                (요청 때만 전달). 비워두면 서버에 설정한 키(Vercel 환경변수)를 씁니다.
               </span>
             </label>
 
@@ -396,7 +410,7 @@ export function BotSettings({
             />
           ) : null}
           <p className="mt-1 text-[10.5px] text-ink-3">
-            기본값은 {roleMeta.label} 템플릿입니다. 비우면 기본 템플릿을 씁니다.
+            비우면 {bot.label} 역할의 기본 프롬프트를 씁니다. 이 자리에서만 쓰이는 지시를 넣어도 됩니다.
           </p>
         </div>
       </div>
